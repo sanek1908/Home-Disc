@@ -115,6 +115,10 @@ APK появится в app/build/outputs/apk/personal/. Вариант personal
 
 Для Windows запустите [windows/build.ps1](windows/build.ps1) из PowerShell на Windows x64 с .NET Framework 4.8. Основной файл — HomeDisc-Setup.exe. Для проверки обнаружения параметров без их изменения используйте Check.exe --check.
 
+## Автор
+
+[**sanek1908**](https://github.com/sanek1908) — автор Home Disc.
+
 ## Лицензия
 
 Исходный код Home Disc для Android и мастера Windows распространяется по [лицензии MIT](LICENSE). У сторонних библиотек и шрифтов сохраняются собственные лицензии.
