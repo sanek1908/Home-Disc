@@ -228,7 +228,8 @@ class PhotoSyncEngine(
                         else finish("Новых файлов для отправки нет.")
                 }
                 _progress.value = SyncRuntimeProgress(true, totalCount = total, lastSummary = "Подключаемся к компьютеру…")
-                smbGateway.withDisk(login) { disk, _ ->
+                smbGateway.withDisk(login) { disk, guid ->
+                    smbGateway.recoverUploads(disk, config, guid)
                     var cursor = 0L
                     var lastRank = 0L
                     while (true) {
@@ -256,7 +257,7 @@ class PhotoSyncEngine(
                                 currentCoroutineContext().ensureActive()
                                 val previous = dao.previousPath(key, hash)
                                 val result = smbGateway.uploadFileAtomic(
-                                    disk, config, row.fileName, row.sizeBytes, hash, previous,
+                                    disk, config, guid, row.fileName, row.sizeBytes, hash, previous,
                                     { context.contentResolver.openInputStream(uri) }
                                 ) { written, size, speed ->
                                     _progress.value = _progress.value.copy(

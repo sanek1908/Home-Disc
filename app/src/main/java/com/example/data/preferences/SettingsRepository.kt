@@ -123,6 +123,18 @@ class SettingsRepository(context: Context, private val secretManager: KeystoreSe
         store.edit { it[Keys.INTERVAL] = minutes.coerceIn(15, 1440) }
     }
 
+    internal suspend fun pendingParts(scope: String): Set<String> =
+        store.data.first()[stringSetPreferencesKey("parts_" + scope)].orEmpty()
+
+    internal suspend fun trackPart(scope: String, path: String, add: Boolean) {
+        val key = stringSetPreferencesKey("parts_" + scope)
+        store.edit { prefs ->
+            val old = prefs[key].orEmpty()
+            val next = if (add) old + path else old - path
+            if (next.isEmpty()) prefs.remove(key) else prefs[key] = next
+        }
+    }
+
     suspend fun exportSafeConfigJson(): String {
         val c = getConnectionConfig()
         val s = getSyncSettings()

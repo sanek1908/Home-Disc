@@ -145,9 +145,25 @@ class SmbClientGateway(
         CheckedShare(guid, runCatching { disk.shareInformation.callerFreeSpace }.getOrNull())
     }
 
+    // Called under the sync engine's batch mutex. Never scan/delete other clients' partial files.
+    suspend fun recoverUploads(disk: DiskShare, config: SmbConnectionConfig, guid: String) {
+        val scope = config.storageId + "|" + guid
+        for (relative in settings.pendingParts(scope)) {
+            currentCoroutineContext().ensureActive()
+            if (!UploadGuard.owns(relative)) continue
+            val path = safePath(config, relative)
+            try {
+                if (disk.fileExists(path)) disk.rm(path)
+                settings.trackPart(scope, relative, false)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { /* Handle still open or share unavailable. Retry next batch. */ }
+        }
+    }
+
     suspend fun uploadFileAtomic(
         disk: DiskShare,
         config: SmbConnectionConfig,
+        guid: String,
         originalFileName: String,
         fileSizeBytes: Long,
         localSha256: String,
@@ -176,31 +192,51 @@ class SmbClientGateway(
         }
         val finalPath = "$folder\\${target.name}"
         if (target.existing) return SmbUploadOutcome.DuplicateOnServer(finalPath)
-        val part = "$folder\\${UUID.randomUUID()}.part"
-        val source = openInputStream() ?: throw TransferProblem("Нет доступа к оригиналу. Выберите его заново.")
+        val scope = config.storageId + "|" + guid
+        val relative = UploadGuard.newPart(SmbSecurityValidator.mediaFolder(fileName))
+        val part = safePath(config, relative)
         var created = false
         var committed = false
+        val source = openInputStream() ?: throw TransferProblem("Нет доступа к оригиналу. Выберите его заново.")
         try {
             source.use { input ->
+                settings.trackPart(scope, relative, true)
                 disk.openFile(
                     part, EnumSet.of(AccessMask.GENERIC_WRITE, AccessMask.GENERIC_READ, AccessMask.DELETE),
                     EnumSet.of(FileAttributes.FILE_ATTRIBUTE_NORMAL), EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ),
                     SMB2CreateDisposition.FILE_CREATE, EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE)
                 ).use { remote ->
                     created = true
-                    remote.outputStream.use { out ->
-                        TransferRules.copyChecked(input, out, fileSizeBytes, localSha256, onProgress)
-                    }
-                    currentCoroutineContext().ensureActive()
-                    remote.flush()
-                    if (remote.fileInformation.standardInformation.endOfFile != fileSizeBytes)
-                        throw TransferProblem("Размер копии не совпал. Повторите отправку.")
-                    remote.rename(finalPath, false)
-                    committed = true
+                    UploadGuard.publish(
+                        disposition = { delete ->
+                            remote.setFileInformation(com.hierynomus.msfscc.fileinformation.FileDispositionInformation(delete))
+                        },
+                        writeAndVerify = {
+                            remote.outputStream.use { out ->
+                                TransferRules.copyChecked(input, out, fileSizeBytes, localSha256, onProgress)
+                            }
+                            currentCoroutineContext().ensureActive()
+                            remote.flush()
+                            if (remote.fileInformation.standardInformation.endOfFile != fileSizeBytes)
+                                throw TransferProblem("Размер копии не совпал. Повторите отправку.")
+                        },
+                        rename = {
+                            remote.rename(finalPath, false)
+                            committed = true
+                        }
+                    )
                 }
             }
+        } catch (e: SMBApiException) {
+            if (!created && e.status == NtStatus.STATUS_OBJECT_NAME_COLLISION)
+                settings.trackPart(scope, relative, false)
+            throw e
         } finally {
-            if (created && !committed) runCatching { disk.rm(part) }
+            if (committed || (created && runCatching {
+                if (disk.fileExists(part)) disk.rm(part)
+            }.isSuccess)) {
+                runCatching { settings.trackPart(scope, relative, false) }
+            }
         }
         return SmbUploadOutcome.Uploaded(finalPath, fileSizeBytes)
     }
