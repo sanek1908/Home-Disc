@@ -13,7 +13,7 @@ enum class SyncStatus {
     UPLOADING,
     SYNCED,
     SKIPPED_DUPLICATE,
-    FAILED
+    FAILED, EXCLUDED
 }
 
 @Entity(
@@ -41,6 +41,7 @@ data class SyncedPhotoEntity(
     val errorMessage: String? = null,
     val attemptCount: Int = 0,
     val addedAtMillis: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "0") val queueRank: Long = 0,
     val uploadedAtMillis: Long? = null
 )
 
@@ -65,13 +66,19 @@ class HomeDiscConverters {
 
 data class QueueTotals(val pending: Int = 0, val synced: Int = 0, val failed: Int = 0)
 
+data class QueueEntry(val id: Long, val fileName: String, val sizeBytes: Long, val status: SyncStatus,
+    val queueRank: Long, val lastModifiedMillis: Long, val addedAtMillis: Long)
+
+const val POSITION_SQL = "(CASE WHEN queueRank=0 THEN id ELSE queueRank END)"
+
 @Dao
 interface HomeDiscDao {
     @Query("""SELECT * FROM synced_photos WHERE storageKey=:key AND hidden=0 AND
         (:filter='ALL' OR (:filter='PENDING' AND status IN ('PENDING','UPLOADING')) OR
         (:filter='SYNCED' AND status IN ('SYNCED','SKIPPED_DUPLICATE')) OR
         (:filter='FAILED' AND status='FAILED'))
-        ORDER BY addedAtMillis DESC, id DESC LIMIT :limit""")
+        ORDER BY CASE WHEN :filter='PENDING' THEN $POSITION_SQL END,
+        CASE WHEN :filter='PENDING' THEN id END, addedAtMillis DESC, id DESC LIMIT :limit""")
     fun observePhotos(key: String, filter: String, limit: Int): Flow<List<SyncedPhotoEntity>>
 
     @Query("""SELECT COUNT(CASE WHEN status IN ('PENDING','UPLOADING') THEN 1 END) AS pending,
@@ -87,14 +94,45 @@ interface HomeDiscDao {
         AND status IN ('SYNCED','SKIPPED_DUPLICATE') ORDER BY uploadedAtMillis DESC LIMIT 1""")
     suspend fun previousPath(key: String, hash: String): String?
 
-    @Query("""SELECT * FROM synced_photos WHERE storageKey=:key AND id>:afterId AND id<=:lastId
+    @Query("""SELECT * FROM synced_photos WHERE storageKey=:key AND id<=:lastId
+        AND ($POSITION_SQL>:afterRank OR ($POSITION_SQL=:afterRank AND id>:afterId))
         AND (status IN ('PENDING','UPLOADING') OR (status='FAILED' AND attemptCount<:maxAttempts))
-        ORDER BY id ASC LIMIT 64""")
-    suspend fun queuePage(key: String, afterId: Long, lastId: Long, maxAttempts: Int): List<SyncedPhotoEntity>
+        ORDER BY $POSITION_SQL, id LIMIT 64""")
+    suspend fun queuePage(key: String, afterId: Long, lastId: Long, maxAttempts: Int, afterRank: Long = afterId): List<SyncedPhotoEntity>
 
     @Query("""SELECT COUNT(*) FROM synced_photos WHERE storageKey=:key AND id<=:lastId AND
         (status IN ('PENDING','UPLOADING') OR (status='FAILED' AND attemptCount<:maxAttempts))""")
     suspend fun queueSize(key: String, lastId: Long, maxAttempts: Int): Int
+
+    @Query("""SELECT id,fileName,sizeBytes,status,queueRank,lastModifiedMillis,addedAtMillis FROM synced_photos
+        WHERE storageKey=:key AND status IN ('PENDING','UPLOADING','FAILED')
+        ORDER BY $POSITION_SQL,id""")
+    suspend fun entries(key: String): List<QueueEntry>
+
+    @Query("UPDATE synced_photos SET queueRank=:rank WHERE storageKey=:key AND id=:id")
+    suspend fun rank(key: String, id: Long, rank: Long)
+
+    @Query("UPDATE synced_photos SET status='EXCLUDED',hidden=1 WHERE storageKey=:key AND id=:id AND albumUri!=''")
+    suspend fun excludeAlbumItem(key: String, id: Long): Int
+
+    @Transaction
+    suspend fun editQueue(key: String, before: List<QueueEntry>, order: List<Long>): List<SyncedPhotoEntity> {
+        check(entries(key) == before)
+        val keep = order.toHashSet()
+        val known = before.associateBy { it.id }
+        require(keep.size == order.size && known.keys.containsAll(keep))
+        val removed = mutableListOf<SyncedPhotoEntity>()
+        for (row in before) if (row.id !in keep && excludeAlbumItem(key, row.id) == 0) {
+            removed.add(checkNotNull(queuedItem(key, row.id)))
+            deletePhotoById(key, row.id)
+        }
+        order.forEachIndexed { index, id ->
+            val position = index + 1L
+            val old = known.getValue(id)
+            if ((if (old.queueRank == 0L) id else old.queueRank) != position) rank(key, id, position)
+        }
+        return removed
+    }
 
     @Query("SELECT COALESCE(MAX(id),0) FROM synced_photos WHERE storageKey=:key")
     suspend fun lastId(key: String): Long
@@ -185,9 +223,15 @@ val migrateV1 = object : Migration(1, 2) {
     }
 }
 
+val migrateV2 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE synced_photos ADD COLUMN queueRank INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
 @Database(
     entities = [SyncedPhotoEntity::class, WatchedFolderEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(HomeDiscConverters::class)
@@ -204,7 +248,7 @@ abstract class HomeDiscDatabase : RoomDatabase() {
                     context.applicationContext,
                     HomeDiscDatabase::class.java,
                     "home_disc.db"
-                ).addMigrations(migrateV1).build().also { INSTANCE = it }
+                ).addMigrations(migrateV1, migrateV2).build().also { INSTANCE = it }
             }
         }
     }

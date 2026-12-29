@@ -103,6 +103,13 @@ class SyncViewModel(private val app: AppContainer) : ViewModel() {
             send()
         }
     }
+    suspend fun queueEntries(key: String) = dao.entries(key)
+    suspend fun saveOrder(key: String, before: List<QueueEntry>, order: List<Long>) {
+        engine.editQueue(key, before, order)
+        setFilter(if (order.isEmpty()) QueueFilter.ALL else QueueFilter.PENDING)
+        notice.value = "Очередь сохранена. Осталось файлов: ${order.size}"
+    }
+
     fun removePhoto(id: Long) {
         viewModelScope.launch { engine.removeQueuedFile(uiState.value.connectionConfig.storageId, id) }
     }

@@ -37,6 +37,7 @@ fun SyncScreen(
     }
     val progress = s.runtimeProgress
     val totals = s.counts
+    var editor by androidx.compose.runtime.saveable.rememberSaveable(s.connectionConfig.storageId) { mutableStateOf(false) }
     var hideHistory by remember { mutableStateOf(false) }
     val offline = !s.networkStatus.isConnected || (s.wifiOnly && !s.networkStatus.isWifi)
     LaunchedEffect(s.noticeMessage) { s.noticeMessage?.let { onNotice(it); viewModel.clearNotice() } }
@@ -107,6 +108,14 @@ fun SyncScreen(
                         Text("Повторить с ошибками (${totals.failed})", color = MaterialTheme.colorScheme.error)
                     }
                 }
+            }
+        }
+        if (totals.pending + totals.failed > 0) item("edit_queue") {
+            FilledTonalButton(onClick = { editor = true },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("edit_queue")) {
+                Icon(Icons.Outlined.Edit, null)
+                Spacer(Modifier.width(10.dp))
+                Text("Изменить очередь (${totals.pending + totals.failed})")
             }
         }
         item("links") {
@@ -183,6 +192,8 @@ fun SyncScreen(
         )
     }
 
+    if (editor) QueueEditor(viewModel, s.connectionConfig.storageId, progress.isRunning) { editor = false }
+
     if (hideHistory) AlertDialog(
         onDismissRequest = { hideHistory = false },
         title = { Text("Скрыть завершённые?") },
@@ -226,6 +237,7 @@ private fun FileRow(item: SyncedPhotoEntity, busy: Boolean, retry: () -> Unit, r
         SyncStatus.UPLOADING -> if (busy) "Отправляем" else "В очереди"
         SyncStatus.SYNCED -> "На диске"
         SyncStatus.SKIPPED_DUPLICATE -> "Уже на диске"
+        SyncStatus.EXCLUDED -> "Убрано"
         SyncStatus.FAILED -> "Ошибка"
     }
     Row(Modifier.fillMaxWidth().testTag("sync_photo_item_${item.id}"), verticalAlignment = Alignment.CenterVertically,

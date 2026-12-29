@@ -130,8 +130,19 @@ class PhotoSyncEngine(
         if (!mutex.tryLock()) return@withContext
         try {
             val row = dao.queuedItem(key, id) ?: return@withContext
+            if (dao.excludeAlbumItem(key, id) > 0) return@withContext
             dao.deletePhotoById(key, id)
             releaseSelection(row)
+        } finally { mutex.unlock() }
+    }
+
+    suspend fun editQueue(key: String, before: List<QueueEntry>, order: List<Long>) = withContext(Dispatchers.IO) {
+        check(mutex.tryLock())
+        try {
+            check(settingsRepository.getConnectionConfig().storageId == key)
+            val removed = dao.editQueue(key, before, order)
+            removed.forEach { releaseSelection(it) }
+            clearSummary()
         } finally { mutex.unlock() }
     }
 
@@ -219,13 +230,15 @@ class PhotoSyncEngine(
                 _progress.value = SyncRuntimeProgress(true, totalCount = total, lastSummary = "Подключаемся к компьютеру…")
                 smbGateway.withDisk(login) { disk, _ ->
                     var cursor = 0L
+                    var lastRank = 0L
                     while (true) {
-                        val page = dao.queuePage(key, cursor, lastId, MAX_SYNC_ATTEMPTS)
+                        val page = dao.queuePage(key, cursor, lastId, MAX_SYNC_ATTEMPTS, lastRank)
                         if (page.isEmpty()) break
                         for (row in page) {
                             currentCoroutineContext().ensureActive()
                             if (stopRequested || settingsRepository.getConnectionConfig() != config) throw Stopped()
                             cursor = row.id
+                            lastRank = row.queueRank.takeIf { it > 0 } ?: row.id
                             val uri = row.sourceUri.toUri()
                             _progress.value = SyncRuntimeProgress(true, row.fileName, sent + same + failed, total,
                                 lastSummary = "Проверяем файл…")

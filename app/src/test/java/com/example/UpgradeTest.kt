@@ -36,7 +36,7 @@ class UpgradeTest {
             db.execSQL("INSERT INTO synced_photos VALUES(3,'content://3','three.jpg',77,3,3,'','','FAILED','test',5,3,NULL)")
             db.version = 1
         }
-        val room = Room.databaseBuilder(ctx, HomeDiscDatabase::class.java, name).addMigrations(migrateV1).build()
+        val room = Room.databaseBuilder(ctx, HomeDiscDatabase::class.java, name).addMigrations(migrateV1, migrateV2).build()
         try {
             val dao = room.dao()
             runBlocking {
@@ -58,6 +58,34 @@ class UpgradeTest {
                 assertEquals(2, dao.observePhotos("home", "PENDING", 20).first().size)
             }
         } finally { room.close(); ctx.deleteDatabase(name) }
+    }
+
+    @Test fun editsSurvivePageBoundaryAndDoNotTouchOtherProfiles() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val room = Room.inMemoryDatabaseBuilder(ctx, HomeDiscDatabase::class.java).build()
+        try {
+            val dao = room.dao()
+            runBlocking {
+                val rows = (1..70).map {
+                    SyncedPhotoEntity(storageKey = "a", albumUri = if (it == 2) "album" else "", sourceUri = "content://$it",
+                        fileName = "$it.jpg", sizeBytes = 10, lastModifiedMillis = it.toLong(), dateTakenMillis = it.toLong())
+                }
+                dao.addFiles(rows + rows.first().copy(storageKey="b"))
+                val before = dao.entries("a")
+                val order = before.drop(2).map { it.id }.reversed()
+                assertEquals(1, dao.editQueue("a", before, order).size)
+                assertEquals(SyncStatus.EXCLUDED, dao.findSources("a", listOf("content://2")).single().status)
+                val page = dao.queuePage("a",0,70,5)
+                val rest = dao.queuePage("a",page.last().id,70,5,page.last().queueRank)
+                assertEquals(order,(page+rest).map { it.id })
+                assertEquals(order,dao.observePhotos("a","PENDING",100).first().map { it.id })
+                try { dao.editQueue("a",before,emptyList()); fail("stale edit") } catch (_: IllegalStateException) {}
+                assertEquals(68,dao.entries("a").size)
+                dao.editQueue("a",dao.entries("a"),emptyList())
+                assertEquals(0,dao.queueSize("a",70,5))
+                assertEquals(1,dao.entries("b").size)
+            }
+        } finally { room.close() }
     }
 
     @Test fun largeQueuesArePagedAndIsolated() {
