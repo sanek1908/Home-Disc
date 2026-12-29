@@ -33,7 +33,7 @@ data class SettingsUiState(
 )
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-class SettingsViewModel(
+class SettingsViewModel(private val application: android.app.Application,
     private val settingsRepository: SettingsRepository,
     private val dao: HomeDiscDao,
     private val syncEngine: PhotoSyncEngine,
@@ -151,6 +151,8 @@ class SettingsViewModel(
                         workScheduler.enqueueImmediateSync(settings)
                         _notice.value = "Папка «$name» подключена. Отправка при зарядке."
                     } else {
+                        if (com.example.worker.UploadService.start(application, uiState.value.connectionConfig.storageId,
+                            scan = true, automatic = true)) return@launch
                         val result = syncEngine.syncPendingPhotos(background = true,
                             expectedKey = uiState.value.connectionConfig.storageId)
                         if (result.retryLater) workScheduler.enqueueImmediateSync(settings)
@@ -197,7 +199,7 @@ class SettingsViewModel(
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return SettingsViewModel(
+                    return SettingsViewModel(application = container.application,
                         settingsRepository = container.settingsRepository,
                         dao = container.dao,
                         syncEngine = container.syncEngine,

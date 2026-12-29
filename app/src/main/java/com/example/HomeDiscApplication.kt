@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.*
 import com.example.data.local.MAX_SYNC_ATTEMPTS
 
-class AppContainer(application: Application) {
+class AppContainer(val application: Application) {
     val database: HomeDiscDatabase = HomeDiscDatabase.getInstance(application)
     val dao = database.dao()
     val secretManager = KeystoreSecretManager()

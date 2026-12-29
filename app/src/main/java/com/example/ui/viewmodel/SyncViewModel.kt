@@ -74,6 +74,8 @@ class SyncViewModel(private val app: AppContainer) : ViewModel() {
                     setFilter(QueueFilter.ALL)
                     if (engine.progress.value.isRunning) notice.value = "Выбранные файлы отправятся после текущей серии."
                 }
+                if (com.example.worker.UploadService.start(app.application, key, scan, picked)) return@launch
+                notice.value = "Фоновый режим недоступен. Оставьте приложение открытым."
                 val result = engine.syncPendingPhotos(scan, picked, expectedKey = key)
                 if (result.retryLater) app.workScheduler.enqueueImmediateSync(repo.getSyncSettings())
             } catch (e: CancellationException) { throw e }

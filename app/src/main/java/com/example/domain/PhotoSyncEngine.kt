@@ -57,6 +57,10 @@ class PhotoSyncEngine(
         }
     }
 
+    fun reportFailure(message: String) {
+        if (!_progress.value.isRunning) _progress.value = SyncRuntimeProgress(lastSummary = message, problem = true)
+    }
+
     fun clearSummary() {
         if (!_progress.value.isRunning) _progress.value = SyncRuntimeProgress()
     }

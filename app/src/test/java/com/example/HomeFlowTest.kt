@@ -76,7 +76,7 @@ class HomeFlowTest {
         rule.onNodeWithText("Укажите пароль учетной записи Windows").assertExists()
         rule.onNodeWithTag("edit_computer").performScrollTo().performClick()
         rule.onNodeWithTag("smb_host_input").performScrollTo().assertTextContains("192.168.1.25")
-        rule.onNodeWithTag("smb_username_input").assertTextContains("backup")
+        rule.onNodeWithTag("smb_username_input").assertTextContains("photoapp")
         rule.onNodeWithTag("smb_share_input").assertTextContains("Photos")
         rule.onNodeWithTag("smb_host_input").performTextReplacement("8.8.8.8")
         rule.onNodeWithTag("connect").performScrollTo().performClick()

@@ -56,6 +56,18 @@ fun HomeDiscApp(container: AppContainer, shared: List<Uri> = emptyList(), consum
     }
     val monitor = container.networkMonitor
     val context = LocalContext.current
+    val transfer by container.syncEngine.progress.collectAsStateWithLifecycle()
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(transfer.isRunning) {
+        if (transfer.isRunning && android.os.Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            val prefs = context.getSharedPreferences("upload_ui", android.content.Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("asked", false)) {
+                prefs.edit().putBoolean("asked", true).apply()
+                notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
     var granted by remember { mutableStateOf(monitor.hasLocalPermission()) }
     var denied by rememberSaveable { mutableStateOf(false) }
     var pendingConnect by rememberSaveable { mutableStateOf(false) }

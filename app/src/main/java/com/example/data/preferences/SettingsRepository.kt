@@ -14,7 +14,7 @@ internal val Context.homeDiscDataStore by preferencesDataStore(name = "home_disc
 data class SmbConnectionConfig(
     val host: String = "",
     val shareName: String = "Photos",
-    val username: String = "backup",
+    val username: String = "photoapp",
     val domain: String = "",
     val destinationSubfolder: String = "",
     val hasSavedPassword: Boolean = false,
@@ -70,7 +70,7 @@ class SettingsRepository(context: Context, private val secretManager: KeystoreSe
     private fun config(p: Preferences) = SmbConnectionConfig(
         host = p[Keys.HOST].orEmpty(),
         shareName = p[Keys.SHARE] ?: "Photos",
-        username = p[Keys.USER] ?: "backup",
+        username = p[Keys.USER] ?: "photoapp",
         domain = p[Keys.DOMAIN].orEmpty(),
         destinationSubfolder = p[Keys.DEST].orEmpty(),
         hasSavedPassword = !p[Keys.SECRET].isNullOrBlank(),
